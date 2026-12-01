@@ -12,7 +12,6 @@ export default async function HomePage() {
   return (
     <DashboardClient
       initialProjects={projects}
-      storageMode={storage.mode}
       llmConfigured={llmConfigured}
     />
   );

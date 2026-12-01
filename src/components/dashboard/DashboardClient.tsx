@@ -5,10 +5,8 @@ import { useRouter } from "next/navigation";
 import {
   ArrowUp,
   ChevronDown,
-  ChevronRight,
   Compass,
   Copy,
-  Database,
   Eye,
   FolderKanban,
   GitBranch,
@@ -36,7 +34,6 @@ import { TemplateThumbnail } from "./TemplateThumbnail";
 
 interface DashboardClientProps {
   initialProjects: ProjectEntity[];
-  storageMode: "postgres" | "local-file";
   llmConfigured: boolean;
 }
 
@@ -69,7 +66,6 @@ const SHORTCUT_PILLS = [
 
 export function DashboardClient({
   initialProjects,
-  storageMode,
   llmConfigured,
 }: DashboardClientProps) {
   const router = useRouter();
@@ -292,48 +288,13 @@ export function DashboardClient({
               )}
             </div>
           </div>
-
-          {/* Bottom Cards (matching Atoms sidebar dual-card rhythm with real status) */}
-          <div className="space-y-2 pt-3">
-            <button
-              type="button"
-              onClick={() => setAgentMode((m) => (m === "team" ? "engineer" : "team"))}
-              className="w-full text-left px-3 py-2.5 rounded-xl bg-[#18181b] hover:bg-[#1f1f24] border border-[#28282d] flex items-center justify-between gap-2 transition"
-            >
-              <div className="flex items-center gap-2.5 min-w-0">
-                <Users className="w-4 h-4 text-zinc-300 shrink-0" />
-                <div className="min-w-0">
-                  <div className="text-xs font-medium text-zinc-100 truncate">AI 团队协作</div>
-                  <div className="text-[11px] text-zinc-500 truncate">
-                    {agentMode === "team" ? "当前: Mike·Sarah·Alex" : "点击切换 Team Mode"}
-                  </div>
-                </div>
-              </div>
-              <ChevronRight className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
-            </button>
-
-            <div className="px-3 py-2.5 rounded-xl bg-[#18181b] border border-[#28282d] flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <Database className="w-4 h-4 text-zinc-300 shrink-0" />
-                <div className="min-w-0">
-                  <div className="text-xs font-medium text-zinc-100 truncate">
-                    {storageMode === "postgres" ? "Neon Postgres" : "本地 JSON 持久化"}
-                  </div>
-                  <div className="text-[11px] text-zinc-500 truncate">
-                    免注册直连 · 数据自动落盘
-                  </div>
-                </div>
-              </div>
-              <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
-            </div>
-          </div>
         </aside>
       )}
 
       {/* Right Main Rounded Canvas (matching atoms.dev #1c1c1e elevated shell) */}
       <main className="flex-1 m-0 md:m-2 md:ml-0 md:rounded-[18px] bg-[#1c1c1e] md:border md:border-[#2a2a2f] overflow-y-auto relative flex flex-col">
-        {/* Top Floating Status Bar (no harsh divider line, matching atoms.dev top-right pills) */}
-        <div className="px-5 pt-4 pb-2 flex items-center justify-between gap-3 shrink-0">
+        {/* Top Bar (only sidebar expand toggle on collapsed/mobile, or missing API key warning) */}
+        <div className="px-5 pt-4 pb-2 flex items-center justify-between gap-3 shrink-0 min-h-[44px]">
           <div className="flex items-center gap-2">
             {!sidebarOpen && (
               <button
@@ -351,19 +312,12 @@ export function DashboardClient({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 text-xs">
-            <div className="inline-flex items-center rounded-full bg-[#242428] border border-[#323238] px-3 py-1.5 text-zinc-300 gap-2">
-              <span className="text-zinc-400">开放测试版</span>
-              <span className="w-px h-3 bg-zinc-700" />
-              <span className="text-white font-medium">免注册体验</span>
+          {!llmConfigured && (
+            <div className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/10 border border-amber-500/30 px-3 py-1 text-xs text-amber-300">
+              <span className="w-2 h-2 rounded-full bg-amber-400" />
+              <span>服务端未配置 DEEPSEEK_API_KEY</span>
             </div>
-            <div className="inline-flex items-center gap-1.5 rounded-full bg-[#242428] border border-[#323238] px-3 py-1.5 text-zinc-200">
-              <span
-                className={`w-2 h-2 rounded-full ${llmConfigured ? "bg-emerald-400" : "bg-amber-400"}`}
-              />
-              <span>{llmConfigured ? "DeepSeek 就绪" : "待配置 Key"}</span>
-            </div>
-          </div>
+          )}
         </div>
 
         {/* First Viewport Hero + Centered Prompt Composer */}
@@ -697,10 +651,6 @@ export function DashboardClient({
                   </button>
                 ))}
               </div>
-              <span className="text-xs text-zinc-400 flex items-center gap-1">
-                <span>悬停卡片可实时预览或一键克隆 Remix</span>
-                <ChevronRight className="w-3.5 h-3.5" />
-              </span>
             </div>
 
             {activeTab === "projects" ? (
@@ -755,15 +705,21 @@ export function DashboardClient({
                     key={tpl.id}
                     className="group rounded-2xl bg-[#1e1e22] border border-[#2b2b32] hover:border-[#41414b] overflow-hidden transition flex flex-col"
                   >
-                    {/* 16:10 Miniature Live-Look Thumbnail + Hover Actions */}
-                    <div className="relative aspect-[16/10] w-full overflow-hidden border-b border-[#2a2a30]">
+                    {/* 16:10 Miniature Live-Look Thumbnail + Click to Preview / Hover Actions */}
+                    <div
+                      onClick={() => setPreviewTemplate(tpl)}
+                      className="relative aspect-[16/10] w-full overflow-hidden border-b border-[#2a2a30] cursor-pointer"
+                    >
                       <TemplateThumbnail templateId={tpl.id} />
 
                       {/* Hover Overlay */}
                       <div className="absolute inset-0 bg-black/60 backdrop-blur-[2px] opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-2.5 p-3">
                         <button
                           type="button"
-                          onClick={() => setPreviewTemplate(tpl)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setPreviewTemplate(tpl);
+                          }}
                           className="px-3 py-1.5 rounded-xl bg-zinc-900/95 hover:bg-zinc-800 border border-zinc-600 text-xs text-white font-medium flex items-center gap-1.5 transition"
                         >
                           <Eye className="w-3.5 h-3.5" />
@@ -772,7 +728,10 @@ export function DashboardClient({
                         <button
                           type="button"
                           disabled={cloningId === tpl.id}
-                          onClick={() => handleRemixTemplate(tpl)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void handleRemixTemplate(tpl);
+                          }}
                           className="px-3.5 py-1.5 rounded-xl bg-[#4f7cff] hover:bg-[#3d69eb] text-white text-xs font-medium flex items-center gap-1.5 transition disabled:opacity-60"
                         >
                           <Copy className="w-3.5 h-3.5" />
