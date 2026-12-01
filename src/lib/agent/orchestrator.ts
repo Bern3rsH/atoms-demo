@@ -40,6 +40,7 @@ interface OpenAIMessage {
 
 interface DeepSeekResponse {
   choices?: Array<{
+    finish_reason?: string | null;
     message?: {
       role?: string;
       content?: string | null;
@@ -51,6 +52,33 @@ interface DeepSeekResponse {
     };
   }>;
   error?: { message?: string };
+}
+
+interface DeepSeekCallResult {
+  message: NonNullable<NonNullable<DeepSeekResponse["choices"]>[number]["message"]>;
+  finishReason: string | null;
+}
+
+export function parseToolArguments(
+  rawArguments: string | undefined,
+  finishReason?: string | null
+): { ok: true; args: unknown } | { ok: false; error: string } {
+  const text = (rawArguments ?? "").trim();
+  if (!text) {
+    return { ok: true, args: {} };
+  }
+  try {
+    return { ok: true, args: JSON.parse(text) };
+  } catch (err) {
+    const parseMsg = err instanceof Error ? err.message : String(err);
+    const truncated = finishReason === "length" || text.length > 4000;
+    return {
+      ok: false,
+      error: truncated
+        ? `工具参数 JSON 因单次输出过长被截断（${text.length} 字符，finish_reason=${finishReason ?? "unknown"}）。请改用 write_file 每次仅写入 1 个精简文件，分多次调用完成。`
+        : `工具参数不是合法 JSON（${parseMsg}）。请重新严格按 JSON Schema 调用工具，大文件请拆分为多次 write_file。`,
+    };
+  }
 }
 
 function getDeepSeekConfig() {
@@ -69,7 +97,7 @@ async function callDeepSeekChat(params: {
   toolChoice?: "auto" | { type: "function"; function: { name: string } };
   temperature?: number;
   signal?: AbortSignal;
-}): Promise<NonNullable<NonNullable<DeepSeekResponse["choices"]>[number]["message"]>> {
+}): Promise<DeepSeekCallResult> {
   const { apiKey, baseUrl, model } = getDeepSeekConfig();
   if (!apiKey) {
     throw new Error("服务端未配置 DEEPSEEK_API_KEY 环境变量，请在 .env.local 或 Vercel 环境变量中配置。");
@@ -86,7 +114,7 @@ async function callDeepSeekChat(params: {
       model,
       messages: params.messages,
       temperature: params.temperature ?? 0.35,
-      max_tokens: 7500,
+      max_tokens: 8192,
     };
     if (params.tools && params.tools.length > 0) {
       body.tools = params.tools;
@@ -109,11 +137,12 @@ async function callDeepSeekChat(params: {
     }
 
     const json = (await res.json()) as DeepSeekResponse;
-    const msg = json.choices?.[0]?.message;
+    const choice = json.choices?.[0];
+    const msg = choice?.message;
     if (!msg) {
       throw new Error(json.error?.message || "DeepSeek 返回空响应");
     }
-    return msg;
+    return { message: msg, finishReason: choice?.finish_reason ?? null };
   } catch (err) {
     if (params.signal?.aborted) {
       throw new Error("RUN_ABORTED");
@@ -187,7 +216,10 @@ const ALEX_SYSTEM_PROMPT = `你是 Atoms 平台的首席全栈工程师 Alex。�
 3. 所有代码必须完整、可直接编译运行，严禁使用 \`// ... 其余代码省略\` 或占位注释。
 4. 视觉设计要达到现代产品级水准：信息层级清晰、留白克制、交互真实可用（表单、筛选、弹窗、状态切换、模拟数据全部真实运作，不做死页面），默认支持响应式布局。
 5. 修改已有项目时，请保留用户未要求删除的既有功能，按需增量修改并写回完整文件内容。
-6. 写完文件后必须调用 \`write_files\` 工具（提供简短中文 \`versionLabel\` 与 \`summary\`），然后调用 \`validate_build\` 确认零错误。`;
+6. 写入策略（关键，防止 JSON 截断）：
+   - 推荐优先使用 \`write_file\` 每次写入 1 个精简文件（例如先写子组件或数据文件，最后写 \`App.tsx\`），单文件保持结构紧凑（建议 160-260 行内）。
+   - 如果项目仅 1-2 个简洁文件，也可使用 \`write_files\`，并附带简短中文 \`versionLabel\` 与 \`summary\`。
+   - 所有文件写入完成后，调用 \`validate_build\` 确认零错误。`;
 
 const MIKE_SYSTEM_PROMPT = `你是 Atoms 平台的团队负责人 Mike（Team Leader）。
 你需要把用户模糊的想法转化为清晰、可执行的产品与工程简报（Brief），然后调用 \`delegate_brief\` 工具派发给产品设计师 Sarah（或直接派发给工程师 Alex）。
@@ -250,7 +282,7 @@ export async function executeAgentRun(opts: RunOrchestratorOptions): Promise<voi
       const planReceipts: ToolReceipt[] = [];
       let emittedPlan: PlanCard | null = null;
 
-      const reply = await callDeepSeekChat({
+      const { message: reply, finishReason: planFinish } = await callDeepSeekChat({
         messages: [
           { role: "system", content: PLAN_SYSTEM_PROMPT },
           {
@@ -265,22 +297,19 @@ export async function executeAgentRun(opts: RunOrchestratorOptions): Promise<voi
 
       const toolCall = reply.tool_calls?.[0];
       if (toolCall) {
-        let parsedArgs: unknown = {};
-        try {
-          parsedArgs = JSON.parse(toolCall.function.arguments || "{}");
-        } catch {
-          parsedArgs = {};
+        const parsedCall = parseToolArguments(toolCall.function.arguments, planFinish);
+        if (parsedCall.ok) {
+          const out = executeRegisteredTool(toolCall.function.name, parsedCall.args, {
+            agentName: "Mike",
+            stagingFiles,
+            allowMutations: false,
+            onPlanEmitted: (p) => {
+              emittedPlan = p;
+            },
+          });
+          planReceipts.push(out.receipt);
+          emit({ type: "step_receipt", receipt: out.receipt });
         }
-        const out = executeRegisteredTool(toolCall.function.name, parsedArgs, {
-          agentName: "Mike",
-          stagingFiles,
-          allowMutations: false,
-          onPlanEmitted: (p) => {
-            emittedPlan = p;
-          },
-        });
-        planReceipts.push(out.receipt);
-        emit({ type: "step_receipt", receipt: out.receipt });
       }
 
       if (!emittedPlan) {
@@ -322,7 +351,7 @@ export async function executeAgentRun(opts: RunOrchestratorOptions): Promise<voi
       emit({ type: "agent_turn", agentName: "Mike", agentRole: "团队负责人" });
 
       const mikeReceipts: ToolReceipt[] = [];
-      const mikeReply = await callDeepSeekChat({
+      const { message: mikeReply, finishReason: mikeFinish } = await callDeepSeekChat({
         messages: [
           { role: "system", content: MIKE_SYSTEM_PROMPT },
           {
@@ -339,8 +368,9 @@ export async function executeAgentRun(opts: RunOrchestratorOptions): Promise<voi
       let criteria: string[] = [];
       const mikeCall = mikeReply.tool_calls?.[0];
       if (mikeCall) {
-        try {
-          const parsed = JSON.parse(mikeCall.function.arguments || "{}") as {
+        const parsedCall = parseToolArguments(mikeCall.function.arguments, mikeFinish);
+        if (parsedCall.ok) {
+          const parsed = parsedCall.args as {
             brief?: string;
             acceptanceCriteria?: string[];
           };
@@ -353,8 +383,6 @@ export async function executeAgentRun(opts: RunOrchestratorOptions): Promise<voi
           emit({ type: "step_receipt", receipt: out.receipt });
           if (parsed.brief) briefText = parsed.brief;
           if (Array.isArray(parsed.acceptanceCriteria)) criteria = parsed.acceptanceCriteria;
-        } catch {
-          // Use raw reply text fallback
         }
       }
 
@@ -384,7 +412,7 @@ export async function executeAgentRun(opts: RunOrchestratorOptions): Promise<voi
       // Sarah (Product & UX Designer)
       emit({ type: "agent_turn", agentName: "Sarah", agentRole: "产品与交互设计师" });
       const sarahStart = Date.now();
-      const sarahReply = await callDeepSeekChat({
+      const { message: sarahReply } = await callDeepSeekChat({
         messages: [
           {
             role: "system",
@@ -463,6 +491,7 @@ export async function executeAgentRun(opts: RunOrchestratorOptions): Promise<voi
     const alexTools = getOpenAIToolDefinitions([
       "list_files",
       "read_file",
+      "write_file",
       "write_files",
       "delete_file",
       "validate_build",
@@ -473,10 +502,10 @@ export async function executeAgentRun(opts: RunOrchestratorOptions): Promise<voi
     for (let step = 0; step < MAX_TOOL_STEPS; step++) {
       if (signal?.aborted) throw new Error("RUN_ABORTED");
 
-      const reply = await callDeepSeekChat({
+      const { message: reply, finishReason } = await callDeepSeekChat({
         messages: conversation,
         tools: alexTools,
-        toolChoice: step === 0 && !filesWritten ? "auto" : "auto",
+        toolChoice: "auto",
         temperature: 0.25,
         signal,
       });
@@ -484,7 +513,7 @@ export async function executeAgentRun(opts: RunOrchestratorOptions): Promise<voi
       const toolCalls = reply.tool_calls ?? [];
 
       if (toolCalls.length === 0) {
-        // Fallback: if model output code block instead of calling write_files
+        // Fallback: if model output code block instead of calling write_file(s)
         if (!filesWritten && reply.content) {
           const fallback = extractFallbackCodeBlock(reply.content);
           if (fallback) {
@@ -519,14 +548,28 @@ export async function executeAgentRun(opts: RunOrchestratorOptions): Promise<voi
 
       for (const tc of toolCalls) {
         if (signal?.aborted) throw new Error("RUN_ABORTED");
-        let parsedArgs: unknown = {};
-        try {
-          parsedArgs = JSON.parse(tc.function.arguments || "{}");
-        } catch {
-          parsedArgs = {};
+        const parsedCall = parseToolArguments(tc.function.arguments, finishReason);
+        if (!parsedCall.ok) {
+          const parseReceipt: ToolReceipt = {
+            id: `tr_${crypto.randomUUID().slice(0, 8)}`,
+            toolName: tc.function.name,
+            agentName: "Alex",
+            status: "error",
+            summary: "单次工具输出截断，正在拆分为逐文件写入",
+            error: parsedCall.error,
+            durationMs: 0,
+          };
+          alexReceipts.push(parseReceipt);
+          emit({ type: "step_receipt", receipt: parseReceipt });
+          conversation.push({
+            role: "tool",
+            tool_call_id: tc.id,
+            content: JSON.stringify({ ok: false, error: parsedCall.error }),
+          });
+          continue;
         }
 
-        const out = executeRegisteredTool(tc.function.name, parsedArgs, {
+        const out = executeRegisteredTool(tc.function.name, parsedCall.args, {
           agentName: "Alex",
           stagingFiles,
           allowMutations: true,
@@ -535,7 +578,7 @@ export async function executeAgentRun(opts: RunOrchestratorOptions): Promise<voi
         alexReceipts.push(out.receipt);
         emit({ type: "step_receipt", receipt: out.receipt });
 
-        if (tc.function.name === "write_files" && out.ok) {
+        if ((tc.function.name === "write_files" || tc.function.name === "write_file") && out.ok) {
           filesWritten = true;
           versionMeta = out.versionMeta ?? versionMeta;
         }
@@ -586,10 +629,10 @@ export async function executeAgentRun(opts: RunOrchestratorOptions): Promise<voi
           content: `服务端 validate_build 预检失败，错误如下：\n${JSON.stringify(check.resultForModel)}\n请立刻调用 write_files 修复所有问题，不要遗漏任何引用文件或不支持的外部包。`,
         });
 
-        const fixReply = await callDeepSeekChat({
+        const { message: fixReply, finishReason: fixFinish } = await callDeepSeekChat({
           messages: conversation,
-          tools: getOpenAIToolDefinitions(["write_files", "read_file"]),
-          toolChoice: { type: "function", function: { name: "write_files" } },
+          tools: getOpenAIToolDefinitions(["write_file", "write_files", "read_file"]),
+          toolChoice: "auto",
           temperature: 0.15,
           signal,
         });
@@ -602,13 +645,27 @@ export async function executeAgentRun(opts: RunOrchestratorOptions): Promise<voi
             tool_calls: fixCalls,
           });
           for (const tc of fixCalls) {
-            let parsedArgs: unknown = {};
-            try {
-              parsedArgs = JSON.parse(tc.function.arguments || "{}");
-            } catch {
-              parsedArgs = {};
+            const parsedCall = parseToolArguments(tc.function.arguments, fixFinish);
+            if (!parsedCall.ok) {
+              const parseReceipt: ToolReceipt = {
+                id: `tr_${crypto.randomUUID().slice(0, 8)}`,
+                toolName: tc.function.name,
+                agentName: "Alex",
+                status: "error",
+                summary: "修复写入参数截断，要求改用 write_file 单文件写入",
+                error: parsedCall.error,
+                durationMs: 0,
+              };
+              alexReceipts.push(parseReceipt);
+              emit({ type: "step_receipt", receipt: parseReceipt });
+              conversation.push({
+                role: "tool",
+                tool_call_id: tc.id,
+                content: JSON.stringify({ ok: false, error: parsedCall.error }),
+              });
+              continue;
             }
-            const fixOut = executeRegisteredTool(tc.function.name, parsedArgs, {
+            const fixOut = executeRegisteredTool(tc.function.name, parsedCall.args, {
               agentName: "Alex",
               stagingFiles,
               allowMutations: true,

@@ -19,7 +19,7 @@ import { buildPreviewHtml, compileProjectFiles } from "@/lib/sandbox/compiler";
 import { SlidingWindowRateLimiter } from "@/lib/security/rate-limit";
 import { FileStorageAdapter } from "@/lib/db/file-adapter";
 import { DISCOVER_TEMPLATES } from "@/lib/templates/discover-templates";
-import { extractFallbackCodeBlock } from "@/lib/agent/orchestrator";
+import { extractFallbackCodeBlock, parseToolArguments } from "@/lib/agent/orchestrator";
 
 describe("1. Schema & Security Validation", () => {
   it("rejects path traversal and unsupported file extensions", () => {
@@ -154,6 +154,40 @@ describe("3. Tool Registry & Multi-File Sandbox Compiler", () => {
     );
     expect(extracted?.path).toBe("App.tsx");
     expect(extracted?.content).toContain("Hello");
+  });
+
+  it("reports truncated tool JSON explicitly instead of swallowing into empty object, and supports write_file + map normalization", () => {
+    const truncated = parseToolArguments('{"files":[{"path":"App.tsx","content":"unterminated', "length");
+    expect(truncated.ok).toBe(false);
+    if (!truncated.ok) {
+      expect(truncated.error).toContain("截断");
+      expect(truncated.error).toContain("write_file");
+    }
+
+    const staging: Record<string, string> = {};
+    const singleOut = executeRegisteredTool(
+      "write_file",
+      {
+        path: "App.tsx",
+        content: "export default function App() { return <div>ok</div>; }",
+        versionLabel: "单文件写入",
+      },
+      { agentName: "Alex", stagingFiles: staging, allowMutations: true }
+    );
+    expect(singleOut.ok).toBe(true);
+    expect(staging["App.tsx"]).toContain("ok");
+
+    const mapOut = executeRegisteredTool(
+      "write_files",
+      {
+        files: { "styles.css": "body { color: #fff; }" },
+        versionLabel: "字典归一化",
+        summary: "测试兼容字典格式",
+      },
+      { agentName: "Alex", stagingFiles: staging, allowMutations: true }
+    );
+    expect(mapOut.ok).toBe(true);
+    expect(staging["styles.css"]).toContain("#fff");
   });
 });
 

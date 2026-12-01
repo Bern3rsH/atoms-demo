@@ -52,6 +52,33 @@ function makeReceipt(
   };
 }
 
+function normalizeWriteFilesInput(rawArgs: unknown): unknown {
+  if (!rawArgs || typeof rawArgs !== "object") return rawArgs;
+  const obj = rawArgs as Record<string, unknown>;
+
+  // Case 1: Model passed single-file shape { path, content, ... } into write_files
+  if (!("files" in obj) && typeof obj.path === "string" && typeof obj.content === "string") {
+    return {
+      files: [{ path: obj.path, content: obj.content }],
+      versionLabel: typeof obj.versionLabel === "string" ? obj.versionLabel : "更新应用",
+      summary: typeof obj.summary === "string" ? obj.summary : `写入 ${obj.path}`,
+    };
+  }
+
+  // Case 2: Model passed files as a map { "App.tsx": "code..." } instead of array
+  if (obj.files && typeof obj.files === "object" && !Array.isArray(obj.files)) {
+    const entries = Object.entries(obj.files as Record<string, unknown>)
+      .filter(([, val]) => typeof val === "string")
+      .map(([p, content]) => ({ path: p, content: content as string }));
+    return {
+      ...obj,
+      files: entries,
+    };
+  }
+
+  return rawArgs;
+}
+
 export const TOOL_REGISTRY: Record<string, RegisteredTool> = {
   list_files: {
     name: "list_files",
@@ -143,10 +170,30 @@ export const TOOL_REGISTRY: Record<string, RegisteredTool> = {
     },
   },
 
+  write_file: {
+    name: "write_file",
+    description:
+      "创建或更新单个项目文件（推荐用于较大项目逐文件写入，避免单次 JSON 过长被截断）。必须提供完整文件内容。",
+    parameters: {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "相对路径，如 App.tsx、components/Card.tsx、styles.css" },
+        content: { type: "string", description: "该文件完整源代码" },
+        versionLabel: { type: "string", description: "简短的版本标题（4-18字），如：咖啡冲煮计算器" },
+        summary: { type: "string", description: "本次写入的改动摘要" },
+      },
+      required: ["path", "content"],
+      additionalProperties: false,
+    },
+    execute: (rawArgs, ctx) => {
+      return TOOL_REGISTRY.write_files.execute(normalizeWriteFilesInput(rawArgs), ctx);
+    },
+  },
+
   write_files: {
     name: "write_files",
     description:
-      "批量创建或更新项目文件（写入暂存工作区）。必须提供完整、可直接运行的文件内容，勿使用省略号占位。",
+      "批量创建或更新 1-2 个轻量项目文件（写入暂存工作区）。若代码较长，请改用 write_file 逐文件写入以免截断。",
     parameters: {
       type: "object",
       properties: {
@@ -185,7 +232,7 @@ export const TOOL_REGISTRY: Record<string, RegisteredTool> = {
         };
       }
 
-      const parsed = WriteFilesInputSchema.safeParse(rawArgs);
+      const parsed = WriteFilesInputSchema.safeParse(normalizeWriteFilesInput(rawArgs));
       if (!parsed.success) {
         const msg = parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ");
         return {

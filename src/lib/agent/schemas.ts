@@ -3,7 +3,7 @@ import { z } from "zod";
 export const MAX_PROMPT_LENGTH = 4000;
 export const MAX_FILES_PER_PROJECT = 30;
 export const MAX_TOTAL_CODE_BYTES = 512 * 1024;
-export const MAX_TOOL_STEPS = 6;
+export const MAX_TOOL_STEPS = 10;
 export const MAX_BUILD_RETRIES = 2;
 export const MAX_VISUAL_EDIT_PINS = 5;
 export const RUN_STALE_TIMEOUT_MS = 90_000;
