@@ -18,6 +18,7 @@ import {
 import type {
   AgentMode,
   AgentName,
+  ClarificationCard,
   MessageEntity,
   PlanCard,
   ToolReceipt,
@@ -43,6 +44,7 @@ interface ChatPanelProps {
   onStopRun: () => void;
   onApprovePlan: (plan: PlanCard) => void;
   onDeclinePlan: (plan: PlanCard) => void;
+  onAnswerClarification: (card: ClarificationCard, answer: string, skipped: boolean) => void;
   onSelectVersion: (versionId: string) => void;
   onClearPinnedEdits: () => void;
 }
@@ -71,6 +73,130 @@ function FormattedMessageText({ text }: { text: string }) {
         }
         return <React.Fragment key={i}>{tok}</React.Fragment>;
       })}
+    </div>
+  );
+}
+
+function ClarificationQuestionCard({
+  card,
+  disabled,
+  onSubmit,
+}: {
+  card: ClarificationCard;
+  disabled: boolean;
+  onSubmit: (answer: string, skipped: boolean) => void;
+}) {
+  const [selected, setSelected] = useState<string>(card.selectedAnswer ?? card.options[0] ?? "");
+  const [useCustom, setUseCustom] = useState(false);
+  const [customText, setCustomText] = useState("");
+  const isPending = card.status === "pending";
+
+  const handleConfirm = () => {
+    const finalAnswer = useCustom ? customText.trim() : selected;
+    if (!finalAnswer) return;
+    onSubmit(finalAnswer, false);
+  };
+
+  return (
+    <div className="rounded-xl bg-atoms-surface border border-atoms-border overflow-hidden">
+      <div className="px-3.5 py-2.5 border-b border-atoms-border flex items-center justify-between text-xs">
+        <span className="font-medium text-zinc-200">问题</span>
+        {card.status !== "pending" && (
+          <span
+            className={`px-2 py-0.5 rounded-full text-[10px] font-medium ${
+              card.status === "answered"
+                ? "bg-emerald-500/15 text-emerald-300"
+                : "bg-zinc-700/60 text-zinc-400"
+            }`}
+          >
+            {card.status === "answered" ? `已选：${card.selectedAnswer ?? "已回复"}` : "已跳过"}
+          </span>
+        )}
+      </div>
+
+      <div className="p-3.5 space-y-3 text-xs">
+        <div className="text-zinc-100 leading-relaxed">
+          <span className="font-medium">{card.question}</span>
+          <span className="text-atoms-subtle ml-1">(单项选择)</span>
+        </div>
+
+        <div className="space-y-2">
+          {card.options.map((opt) => {
+            const active = !useCustom && selected === opt;
+            return (
+              <label
+                key={opt}
+                className={`flex items-center gap-2.5 cursor-pointer select-none ${
+                  !isPending ? "opacity-75 pointer-events-none" : ""
+                }`}
+              >
+                <input
+                  type="radio"
+                  name={`clr-${card.id}`}
+                  checked={active}
+                  disabled={!isPending || disabled}
+                  onChange={() => {
+                    setUseCustom(false);
+                    setSelected(opt);
+                  }}
+                  className="accent-[#4f7cff]"
+                />
+                <span className={active ? "text-white font-medium" : "text-zinc-300"}>{opt}</span>
+              </label>
+            );
+          })}
+
+          {card.allowCustom && (
+            <div
+              className={`flex items-center gap-2.5 ${
+                !isPending ? "opacity-75 pointer-events-none" : ""
+              }`}
+            >
+              <input
+                type="radio"
+                name={`clr-${card.id}`}
+                checked={useCustom}
+                disabled={!isPending || disabled}
+                onChange={() => setUseCustom(true)}
+                className="accent-[#4f7cff]"
+              />
+              <input
+                type="text"
+                value={customText}
+                disabled={!isPending || disabled}
+                onFocus={() => setUseCustom(true)}
+                onChange={(e) => {
+                  setUseCustom(true);
+                  setCustomText(e.target.value);
+                }}
+                placeholder="其他（自定义补充需求方向）"
+                className="flex-1 rounded-lg bg-atoms-bg border border-atoms-border px-2.5 py-1.5 text-xs text-white placeholder:text-atoms-subtle focus:outline-none focus:border-atoms-accent"
+              />
+            </div>
+          )}
+        </div>
+
+        {isPending && (
+          <div className="flex items-center justify-end gap-2 pt-2 border-t border-atoms-border">
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={() => onSubmit("", true)}
+              className="px-3 py-1.5 rounded-lg hover:bg-atoms-elevated text-xs text-atoms-muted hover:text-white transition"
+            >
+              全部跳过
+            </button>
+            <button
+              type="button"
+              disabled={disabled || (useCustom && !customText.trim())}
+              onClick={handleConfirm}
+              className="px-3.5 py-1.5 rounded-lg bg-atoms-accent hover:bg-atoms-accentHover disabled:opacity-40 text-white text-xs font-medium transition"
+            >
+              确认并继续
+            </button>
+          </div>
+        )}
+      </div>
     </div>
   );
 }
@@ -145,6 +271,7 @@ export function ChatPanel({
   onStopRun,
   onApprovePlan,
   onDeclinePlan,
+  onAnswerClarification,
   onSelectVersion,
   onClearPinnedEdits,
 }: ChatPanelProps) {
@@ -294,6 +421,17 @@ export function ChatPanel({
                       </div>
                     )}
                   </div>
+                )}
+
+                {/* Clarification Question Card (Atoms Human-in-the-loop) */}
+                {msg.clarification && (
+                  <ClarificationQuestionCard
+                    card={msg.clarification}
+                    disabled={isRunning}
+                    onSubmit={(answer, skipped) =>
+                      onAnswerClarification(msg.clarification!, answer, skipped)
+                    }
+                  />
                 )}
 
                 {/* Version Milestone Card */}

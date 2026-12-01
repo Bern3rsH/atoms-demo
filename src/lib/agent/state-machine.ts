@@ -4,7 +4,7 @@ export const ALLOWED_RUN_TRANSITIONS: Record<RunStatus, readonly RunStatus[]> = 
   queued: ["planning", "executing", "cancelled", "failed"],
   planning: ["awaiting_approval", "executing", "cancelled", "failed"],
   awaiting_approval: ["executing", "cancelled", "failed"],
-  executing: ["validating", "cancelled", "failed"],
+  executing: ["awaiting_approval", "validating", "cancelled", "failed"],
   validating: ["executing", "completed", "failed", "cancelled"],
   completed: [],
   failed: [],

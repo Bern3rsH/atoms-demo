@@ -1,7 +1,7 @@
 # Atoms-Demo 笔试交付说明
 
-> - **在线体验链接（免注册）**：`<部署 Vercel 后填入，例如 https://atoms-demo-xxx.vercel.app>`
-> - **GitHub 公开源码链接**：`<推送后填入，例如 https://github.com/xxx/atoms-demo>`
+> - **在线体验链接（免注册）**：https://atoms-demo-navy.vercel.app
+> - **GitHub 公开源码链接**：https://github.com/Bern3rsH/atoms-demo
 
 ---
 

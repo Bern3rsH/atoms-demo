@@ -16,6 +16,7 @@ import {
 import type {
   AgentMode,
   AgentName,
+  ClarificationCard,
   MessageEntity,
   PlanCard,
   ProjectEntity,
@@ -106,6 +107,9 @@ export function WorkspaceClient({ initialDetail }: WorkspaceClientProps) {
       workflowMode?: WorkflowMode;
       visualEdits?: VisualEditDraft[];
       approvedPlanId?: string;
+      clarificationId?: string;
+      clarificationAnswer?: string;
+      skipClarification?: boolean;
       resolveError?: string;
     }) => {
       if (isRunning) return;
@@ -128,6 +132,7 @@ export function WorkspaceClient({ initialDetail }: WorkspaceClientProps) {
             : opts.prompt,
         steps: [],
         plan: null,
+        clarification: null,
         versionId: null,
         versionNumber: null,
         versionLabel: null,
@@ -153,6 +158,9 @@ export function WorkspaceClient({ initialDetail }: WorkspaceClientProps) {
             workflowMode: runWorkflowMode,
             visualEdits: opts.visualEdits && opts.visualEdits.length > 0 ? opts.visualEdits : undefined,
             approvedPlanId: opts.approvedPlanId,
+            clarificationId: opts.clarificationId,
+            clarificationAnswer: opts.clarificationAnswer,
+            skipClarification: opts.skipClarification,
             resolveError: opts.resolveError,
           }),
           signal: controller.signal,
@@ -274,6 +282,23 @@ export function WorkspaceClient({ initialDetail }: WorkspaceClientProps) {
       showToast("已取消执行该计划，你可以继续调整需求");
       await refreshFromServer();
     }
+  };
+
+  const handleAnswerClarification = (
+    card: ClarificationCard,
+    answer: string,
+    skipped: boolean
+  ) => {
+    void executeRun({
+      prompt: skipped
+        ? "跳过澄清提问，请直接按你认为最实用、完整且美观的默认方案开始构建应用。"
+        : `针对问题「${card.question}」，我的选择与补充是：${answer}。请直接开始编写代码并生成应用。`,
+      agentMode,
+      workflowMode: "build",
+      clarificationId: card.id,
+      clarificationAnswer: skipped ? undefined : answer,
+      skipClarification: true,
+    });
   };
 
   const handleSaveManualCode = async (nextFiles: ProjectFileMap, label: string) => {
@@ -475,6 +500,7 @@ export function WorkspaceClient({ initialDetail }: WorkspaceClientProps) {
               onStopRun={handleStopRun}
               onApprovePlan={handleApprovePlan}
               onDeclinePlan={(plan) => void handleDeclinePlan(plan)}
+              onAnswerClarification={handleAnswerClarification}
               onSelectVersion={(versionId) => void handleRestoreVersion(versionId)}
               onClearPinnedEdits={() => setPinnedEdits([])}
             />

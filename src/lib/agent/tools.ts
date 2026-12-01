@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import {
+  AskClarificationInputSchema,
   DelegateBriefInputSchema,
   DeleteFileInputSchema,
   EmitPlanInputSchema,
@@ -8,6 +9,7 @@ import {
   WriteFilesInputSchema,
   normalizeProjectPath,
   type AgentName,
+  type ClarificationCard,
   type PlanCard,
   type ProjectFileMap,
   type ToolReceipt,
@@ -19,6 +21,7 @@ export interface ToolExecutionContext {
   stagingFiles: ProjectFileMap;
   allowMutations: boolean;
   onPlanEmitted?: (plan: PlanCard) => void;
+  onClarificationEmitted?: (clarification: ClarificationCard) => void;
 }
 
 export interface ToolExecutionOutput {
@@ -28,6 +31,7 @@ export interface ToolExecutionOutput {
   versionMeta?: { label: string; summary: string };
   compileResult?: CompileResult;
   plan?: PlanCard;
+  clarification?: ClarificationCard;
 }
 
 export interface RegisteredTool {
@@ -537,6 +541,77 @@ export const TOOL_REGISTRY: Record<string, RegisteredTool> = {
           startMs,
         }),
         resultForModel: { ok: true, delegatedTo: parsed.data.targetAgent },
+      };
+    },
+  },
+
+  ask_clarification: {
+    name: "ask_clarification",
+    description:
+      "当用户需求高度模糊、缺少核心方向或存在重大产品形态分歧时，向用户弹出结构化单选/自定义问题卡片并暂停等待回复。需求清晰时切勿调用。",
+    parameters: {
+      type: "object",
+      properties: {
+        question: {
+          type: "string",
+          description: "清晰友好的一句话核心澄清问题，例如：请选择您想做的项目类型，并说明主要使用场景",
+        },
+        options: {
+          type: "array",
+          items: { type: "string" },
+          description: "2-5 个具体明确的单选建议方向，例如：['网页应用', '互动小游戏', '数据看板', '作品集官网']",
+        },
+        allowCustom: {
+          type: "boolean",
+          description: "是否允许用户选择「其他」并自由补充说明，默认 true",
+        },
+        contextHint: {
+          type: "string",
+          description: "简短说明为什么需要澄清（可选）",
+        },
+      },
+      required: ["question", "options"],
+      additionalProperties: false,
+    },
+    execute: (rawArgs, ctx) => {
+      const startMs = Date.now();
+      const parsed = AskClarificationInputSchema.safeParse(rawArgs);
+      if (!parsed.success) {
+        const msg = parsed.error.issues.map((i) => i.message).join("; ");
+        return {
+          ok: false,
+          receipt: makeReceipt({
+            toolName: "ask_clarification",
+            agentName: ctx.agentName,
+            status: "error",
+            summary: "澄清问题参数未通过 Schema 校验",
+            error: msg,
+            startMs,
+          }),
+          resultForModel: { ok: false, error: msg },
+        };
+      }
+      const clarification: ClarificationCard = {
+        id: `clr_${crypto.randomUUID().slice(0, 8)}`,
+        question: parsed.data.question,
+        options: parsed.data.options,
+        allowCustom: parsed.data.allowCustom,
+        contextHint: parsed.data.contextHint,
+        status: "pending",
+      };
+      ctx.onClarificationEmitted?.(clarification);
+      return {
+        ok: true,
+        clarification,
+        receipt: makeReceipt({
+          toolName: "ask_clarification",
+          agentName: ctx.agentName,
+          status: "success",
+          summary: "需求存在不确定点，向用户发起澄清提问",
+          detail: clarification.question,
+          startMs,
+        }),
+        resultForModel: { ok: true, clarificationId: clarification.id },
       };
     },
   },

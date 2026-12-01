@@ -1,5 +1,6 @@
 import type {
   AgentMode,
+  ClarificationCard,
   MessageEntity,
   PlanCard,
   ProjectEntity,
@@ -47,6 +48,7 @@ export interface CreateMessageParams {
   content: string;
   steps?: ToolReceipt[];
   plan?: PlanCard | null;
+  clarification?: ClarificationCard | null;
   versionId?: string | null;
   versionNumber?: number | null;
   versionLabel?: string | null;
@@ -91,6 +93,12 @@ export interface StorageAdapter {
     projectId: string,
     planId: string,
     status: "approved" | "declined"
+  ): Promise<MessageEntity | null>;
+  updateMessageClarificationStatus(
+    projectId: string,
+    clarificationId: string,
+    status: "answered" | "skipped",
+    selectedAnswer?: string
   ): Promise<MessageEntity | null>;
 
   getRunByIdempotencyKey(projectId: string, idempotencyKey: string): Promise<RunEntity | null>;

@@ -202,6 +202,7 @@ export class FileStorageAdapter implements StorageAdapter {
             content: params.initialAgentMessage,
             steps: [],
             plan: null,
+            clarification: null,
             versionId,
             versionNumber: 1,
             versionLabel: ver.label,
@@ -308,6 +309,7 @@ export class FileStorageAdapter implements StorageAdapter {
         content: `已将当前工作区恢复至 **Version ${target.versionNumber}：${target.label}**。后续修改将基于该版本继续演进，原有版本历史已完整保留。`,
         steps: [],
         plan: null,
+        clarification: null,
         versionId: target.id,
         versionNumber: target.versionNumber,
         versionLabel: target.label,
@@ -353,6 +355,7 @@ export class FileStorageAdapter implements StorageAdapter {
         content: params.content,
         steps: params.steps ?? [],
         plan: params.plan ?? null,
+        clarification: params.clarification ?? null,
         versionId: params.versionId ?? null,
         versionNumber: params.versionNumber ?? null,
         versionLabel: params.versionLabel ?? null,
@@ -374,6 +377,25 @@ export class FileStorageAdapter implements StorageAdapter {
       const msg = store.messages.find((m) => m.projectId === projectId && m.plan?.id === planId);
       if (!msg || !msg.plan) return null;
       msg.plan.status = status;
+      return { ...msg };
+    });
+  }
+
+  public async updateMessageClarificationStatus(
+    projectId: string,
+    clarificationId: string,
+    status: "answered" | "skipped",
+    selectedAnswer?: string
+  ): Promise<MessageEntity | null> {
+    return this.withWriteLock((store) => {
+      const msg = store.messages.find(
+        (m) => m.projectId === projectId && m.clarification?.id === clarificationId
+      );
+      if (!msg || !msg.clarification) return null;
+      msg.clarification.status = status;
+      if (selectedAnswer !== undefined) {
+        msg.clarification.selectedAnswer = selectedAnswer;
+      }
       return { ...msg };
     });
   }

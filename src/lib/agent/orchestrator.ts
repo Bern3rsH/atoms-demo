@@ -4,6 +4,7 @@ import {
   MAX_BUILD_RETRIES,
   MAX_TOOL_STEPS,
   type AgentName,
+  type ClarificationCard,
   type MessageEntity,
   type PlanCard,
   type ProjectFileMap,
@@ -219,7 +220,10 @@ const ALEX_SYSTEM_PROMPT = `你是 Atoms 平台的首席全栈工程师 Alex。�
 6. 写入策略（关键，防止 JSON 截断）：
    - 推荐优先使用 \`write_file\` 每次写入 1 个精简文件（例如先写子组件或数据文件，最后写 \`App.tsx\`），单文件保持结构紧凑（建议 160-260 行内）。
    - 如果项目仅 1-2 个简洁文件，也可使用 \`write_files\`，并附带简短中文 \`versionLabel\` 与 \`summary\`。
-   - 所有文件写入完成后，调用 \`validate_build\` 确认零错误。`;
+   - 所有文件写入完成后，调用 \`validate_build\` 确认零错误。
+7. 主动澄清机制（\`ask_clarification\`）：
+   - 仅当用户的输入极其模糊、缺少最基本的应用方向（例如只输入数字、单词、如「11」「做个网站」「帮我做个工具」等），或存在明显且关键的功能方向分歧导致没把握时，优先调用 \`ask_clarification\` 给出 3-4 个具体方向选项询问用户并暂停等待回答（不要同时写文件）。
+   - 如果用户已经描述了清晰的应用主题与基本功能，**不要多余提问**，直接开始编写代码。`;
 
 const MIKE_SYSTEM_PROMPT = `你是 Atoms 平台的团队负责人 Mike（Team Leader）。
 你需要把用户模糊的想法转化为清晰、可执行的产品与工程简报（Brief），然后调用 \`delegate_brief\` 工具派发给产品设计师 Sarah（或直接派发给工程师 Alex）。
@@ -271,6 +275,15 @@ export async function executeAgentRun(opts: RunOrchestratorOptions): Promise<voi
 
   if (request.approvedPlanId) {
     await storage.updateMessagePlanStatus(project.id, request.approvedPlanId, "approved");
+  }
+  if (request.clarificationId) {
+    const hasAnswer = Boolean(request.clarificationAnswer?.trim());
+    await storage.updateMessageClarificationStatus(
+      project.id,
+      request.clarificationId,
+      hasAnswer ? "answered" : "skipped",
+      hasAnswer ? request.clarificationAnswer?.trim() : undefined
+    );
   }
 
   try {
@@ -488,16 +501,26 @@ export async function executeAgentRun(opts: RunOrchestratorOptions): Promise<voi
       { role: "user", content: userTaskPrompt },
     ];
 
-    const alexTools = getOpenAIToolDefinitions([
+    const canAskClarification =
+      !request.skipClarification &&
+      !request.clarificationId &&
+      !request.approvedPlanId &&
+      !request.resolveError &&
+      !(request.visualEdits && request.visualEdits.length > 0);
+
+    const alexToolNames = [
       "list_files",
       "read_file",
       "write_file",
       "write_files",
       "delete_file",
       "validate_build",
-    ]);
+      ...(canAskClarification ? ["ask_clarification"] : []),
+    ];
+    const alexTools = getOpenAIToolDefinitions(alexToolNames);
 
     let finalNarrative = "";
+    let emittedClarification: ClarificationCard | null = null;
 
     for (let step = 0; step < MAX_TOOL_STEPS; step++) {
       if (signal?.aborted) throw new Error("RUN_ABORTED");
@@ -573,10 +596,18 @@ export async function executeAgentRun(opts: RunOrchestratorOptions): Promise<voi
           agentName: "Alex",
           stagingFiles,
           allowMutations: true,
+          onClarificationEmitted: (clr) => {
+            emittedClarification = clr;
+          },
         });
 
         alexReceipts.push(out.receipt);
         emit({ type: "step_receipt", receipt: out.receipt });
+
+        if (tc.function.name === "ask_clarification" && out.ok && out.clarification) {
+          emittedClarification = out.clarification;
+          break;
+        }
 
         if ((tc.function.name === "write_files" || tc.function.name === "write_file") && out.ok) {
           filesWritten = true;
@@ -591,6 +622,32 @@ export async function executeAgentRun(opts: RunOrchestratorOptions): Promise<voi
           tool_call_id: tc.id,
           content: JSON.stringify(out.resultForModel),
         });
+      }
+
+      // Pause run cleanly if Alex requested user clarification before mutating files
+      if (emittedClarification && !filesWritten) {
+        await setStatus("awaiting_approval", "等待你确认需求方向...");
+        const clrCard: ClarificationCard = emittedClarification;
+        const clrMsg = await storage.createMessage({
+          projectId: project.id,
+          runId,
+          role: "agent",
+          agentName: "Alex",
+          agentRole: "工程师",
+          content:
+            clrCard.contextHint?.trim() ||
+            "在开始写代码前，有 1 个关键方向想先和你确认，以确保做出来符合你的预期：",
+          steps: alexReceipts,
+          clarification: clrCard,
+        });
+        emit({ type: "agent_message", message: clrMsg });
+        emit({
+          type: "run_completed",
+          runId,
+          status: statusRef.current,
+          activeVersionId: project.activeVersionId,
+        });
+        return;
       }
 
       if (filesWritten && validatedInThisStep) {

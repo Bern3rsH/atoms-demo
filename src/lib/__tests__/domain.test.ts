@@ -75,6 +75,7 @@ describe("2. Explicit AgentRun State Machine", () => {
     expect(transitionRunStatus("queued", "planning")).toBe("planning");
     expect(transitionRunStatus("planning", "awaiting_approval")).toBe("awaiting_approval");
     expect(transitionRunStatus("awaiting_approval", "executing")).toBe("executing");
+    expect(transitionRunStatus("executing", "awaiting_approval")).toBe("awaiting_approval");
     expect(transitionRunStatus("executing", "validating")).toBe("validating");
     expect(transitionRunStatus("validating", "executing")).toBe("executing");
     expect(transitionRunStatus("validating", "completed")).toBe("completed");
@@ -188,6 +189,26 @@ describe("3. Tool Registry & Multi-File Sandbox Compiler", () => {
     );
     expect(mapOut.ok).toBe(true);
     expect(staging["styles.css"]).toContain("#fff");
+
+    let emittedClarificationId: string | null = null;
+    const clrOut = executeRegisteredTool(
+      "ask_clarification",
+      {
+        question: "请选择你想做的项目方向",
+        options: ["网页工具", "互动小游戏", "数据看板"],
+      },
+      {
+        agentName: "Alex",
+        stagingFiles: staging,
+        allowMutations: true,
+        onClarificationEmitted: (c) => {
+          emittedClarificationId = c.id;
+        },
+      }
+    );
+    expect(clrOut.ok).toBe(true);
+    expect(clrOut.clarification?.status).toBe("pending");
+    expect(emittedClarificationId).toBe(clrOut.clarification?.id);
   });
 });
 

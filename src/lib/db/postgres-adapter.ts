@@ -1,10 +1,12 @@
 import crypto from "node:crypto";
 import { neon, type NeonQueryFunction } from "@neondatabase/serverless";
 import {
+  ClarificationCardSchema,
   PlanCardSchema,
   ProjectFileMapSchema,
   ToolReceiptSchema,
   type AgentMode,
+  type ClarificationCard,
   type MessageEntity,
   type PlanCard,
   type ProjectEntity,
@@ -105,12 +107,14 @@ export class PostgresStorageAdapter implements StorageAdapter {
             content TEXT NOT NULL,
             steps_json JSONB NOT NULL DEFAULT '[]'::jsonb,
             plan_json JSONB,
+            clarification_json JSONB,
             version_id TEXT,
             version_number INTEGER,
             version_label TEXT,
             created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
           )
         `;
+        await this.sql`ALTER TABLE atoms_messages ADD COLUMN IF NOT EXISTS clarification_json JSONB`;
         await this.sql`
           CREATE TABLE IF NOT EXISTS atoms_runs (
             id TEXT PRIMARY KEY,
@@ -170,6 +174,13 @@ export class PostgresStorageAdapter implements StorageAdapter {
     const plan = row.plan_json
       ? parseJsonSafe<PlanCard | null>(row.plan_json, PlanCardSchema.nullable(), null)
       : null;
+    const clarification = row.clarification_json
+      ? parseJsonSafe<ClarificationCard | null>(
+          row.clarification_json,
+          ClarificationCardSchema.nullable(),
+          null
+        )
+      : null;
     return {
       id: String(row.id),
       projectId: String(row.project_id),
@@ -183,6 +194,7 @@ export class PostgresStorageAdapter implements StorageAdapter {
       content: String(row.content ?? ""),
       steps,
       plan,
+      clarification,
       versionId: row.version_id ? String(row.version_id) : null,
       versionNumber: row.version_number ? Number(row.version_number) : null,
       versionLabel: row.version_label ? String(row.version_label) : null,
@@ -422,15 +434,16 @@ export class PostgresStorageAdapter implements StorageAdapter {
     const id = makeId("msg");
     const stepsJson = JSON.stringify(params.steps ?? []);
     const planJson = params.plan ? JSON.stringify(params.plan) : null;
+    const clarificationJson = params.clarification ? JSON.stringify(params.clarification) : null;
     const rows = await this.sql`
       INSERT INTO atoms_messages (
         id, project_id, run_id, role, agent_name, agent_role, content,
-        steps_json, plan_json, version_id, version_number, version_label
+        steps_json, plan_json, clarification_json, version_id, version_number, version_label
       )
       VALUES (
         ${id}, ${params.projectId}, ${params.runId ?? null}, ${params.role},
         ${params.agentName ?? null}, ${params.agentRole ?? null}, ${params.content},
-        ${stepsJson}::jsonb, ${planJson}::jsonb,
+        ${stepsJson}::jsonb, ${planJson}::jsonb, ${clarificationJson}::jsonb,
         ${params.versionId ?? null}, ${params.versionNumber ?? null}, ${params.versionLabel ?? null}
       )
       RETURNING *
@@ -457,6 +470,38 @@ export class PostgresStorageAdapter implements StorageAdapter {
         const updatedRows = await this.sql`
           UPDATE atoms_messages
           SET plan_json = ${JSON.stringify(updatedPlan)}::jsonb
+          WHERE id = ${msg.id}
+          RETURNING *
+        `;
+        return updatedRows.length > 0 ? this.mapMessage(updatedRows[0]) : null;
+      }
+    }
+    return null;
+  }
+
+  public async updateMessageClarificationStatus(
+    projectId: string,
+    clarificationId: string,
+    status: "answered" | "skipped",
+    selectedAnswer?: string
+  ): Promise<MessageEntity | null> {
+    await this.ensureSchema();
+    const rows = await this.sql`
+      SELECT * FROM atoms_messages
+      WHERE project_id = ${projectId} AND clarification_json IS NOT NULL
+      ORDER BY created_at DESC
+    `;
+    for (const row of rows) {
+      const msg = this.mapMessage(row);
+      if (msg.clarification && msg.clarification.id === clarificationId) {
+        const updatedClr: ClarificationCard = {
+          ...msg.clarification,
+          status,
+          selectedAnswer: selectedAnswer ?? msg.clarification.selectedAnswer,
+        };
+        const updatedRows = await this.sql`
+          UPDATE atoms_messages
+          SET clarification_json = ${JSON.stringify(updatedClr)}::jsonb
           WHERE id = ${msg.id}
           RETURNING *
         `;

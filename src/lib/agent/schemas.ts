@@ -63,6 +63,25 @@ export const PlanCardSchema = z.object({
 });
 export type PlanCard = z.infer<typeof PlanCardSchema>;
 
+export const ClarificationCardSchema = z.object({
+  id: z.string().min(1),
+  question: z.string().min(1).max(300),
+  options: z.array(z.string().min(1).max(120)).min(2).max(5),
+  allowCustom: z.boolean().default(true),
+  contextHint: z.string().max(300).optional(),
+  status: z.enum(["pending", "answered", "skipped"]),
+  selectedAnswer: z.string().max(500).optional(),
+});
+export type ClarificationCard = z.infer<typeof ClarificationCardSchema>;
+
+export const AskClarificationInputSchema = z.object({
+  question: z.string().min(1).max(300),
+  options: z.array(z.string().min(1).max(120)).min(2).max(5),
+  allowCustom: z.boolean().default(true),
+  contextHint: z.string().max(300).optional(),
+});
+export type AskClarificationInput = z.infer<typeof AskClarificationInputSchema>;
+
 export const VisualEditStylePatchSchema = z.object({
   color: z.string().max(64).optional(),
   backgroundColor: z.string().max(64).optional(),
@@ -181,6 +200,9 @@ export const RunRequestSchema = z.object({
   workflowMode: WorkflowModeSchema.default("build"),
   visualEdits: z.array(VisualEditDraftSchema).max(MAX_VISUAL_EDIT_PINS).optional(),
   approvedPlanId: z.string().min(1).max(128).optional(),
+  clarificationId: z.string().min(1).max(128).optional(),
+  clarificationAnswer: z.string().max(500).optional(),
+  skipClarification: z.boolean().optional(),
   resolveError: z.string().max(3000).optional(),
 });
 export type RunRequest = z.infer<typeof RunRequestSchema>;
@@ -222,6 +244,7 @@ export const MessageEntitySchema = z.object({
   content: z.string(),
   steps: z.array(ToolReceiptSchema).default([]),
   plan: PlanCardSchema.nullable().default(null),
+  clarification: ClarificationCardSchema.nullable().default(null),
   versionId: z.string().nullable().default(null),
   versionNumber: z.number().int().positive().nullable().default(null),
   versionLabel: z.string().nullable().default(null),
