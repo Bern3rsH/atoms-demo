@@ -16,7 +16,7 @@ import {
 import { isTerminalRunStatus, transitionRunStatus } from "./state-machine";
 import { executeRegisteredTool, getOpenAIToolDefinitions } from "./tools";
 import type { ProjectDetail, StorageAdapter } from "@/lib/db/types";
-import { getThemePreset } from "@/lib/sandbox/compiler";
+import { compileProjectFiles, getThemePreset } from "@/lib/sandbox/compiler";
 
 export type AgentStreamEvent =
   | { type: "run_started"; runId: string; status: RunStatus }
@@ -97,6 +97,7 @@ async function callDeepSeekChat(params: {
   tools?: ReturnType<typeof getOpenAIToolDefinitions>;
   toolChoice?: "auto" | { type: "function"; function: { name: string } };
   temperature?: number;
+  maxTokens?: number;
   signal?: AbortSignal;
 }): Promise<DeepSeekCallResult> {
   const { apiKey, baseUrl, model } = getDeepSeekConfig();
@@ -115,7 +116,7 @@ async function callDeepSeekChat(params: {
       model,
       messages: params.messages,
       temperature: params.temperature ?? 0.35,
-      max_tokens: 8192,
+      max_tokens: params.maxTokens ?? 8192,
     };
     if (params.tools && params.tools.length > 0) {
       body.tools = params.tools;
@@ -217,17 +218,16 @@ const ALEX_SYSTEM_PROMPT = `你是 Atoms 平台的首席全栈工程师 Alex。�
 3. 所有代码必须完整、可直接编译运行，严禁使用 \`// ... 其余代码省略\` 或占位注释。
 4. 视觉设计要达到现代产品级水准：信息层级清晰、留白克制、交互真实可用（表单、筛选、弹窗、状态切换、模拟数据全部真实运作，不做死页面），默认支持响应式布局。
 5. 修改已有项目时，请保留用户未要求删除的既有功能，按需增量修改并写回完整文件内容。
-6. 写入策略（关键，防止 JSON 截断）：
-   - 推荐优先使用 \`write_file\` 每次写入 1 个精简文件（例如先写子组件或数据文件，最后写 \`App.tsx\`），单文件保持结构紧凑（建议 160-260 行内）。
-   - 如果项目仅 1-2 个简洁文件，也可使用 \`write_files\`，并附带简短中文 \`versionLabel\` 与 \`summary\`。
-   - 所有文件写入完成后，调用 \`validate_build\` 确认零错误。
+6. 写入策略（关键，兼顾速度与防截断）：
+   - 当前项目文件清单与源码已在用户消息中完整给出，**切勿先调用 \`list_files\` 浪费轮次**，直接开始写入代码。
+   - **新建应用强烈推荐通过单次 \`write_file\` 写入完整、高内聚、紧凑美观的 \`App.tsx\`（约 180–300 行，把子组件放在同文件内即可）**，只需 1 次工具调用即可完成交付，响应最快且零模块遗漏。
+   - 若确实需要拆分多个文件，请分次调用 \`write_file\` 逐文件写入；写完后服务端会自动执行构建预检，无需多余回合。
 7. 主动澄清机制（\`ask_clarification\`）：
    - 仅当用户的输入极其模糊、缺少最基本的应用方向（例如只输入数字、单词、如「11」「做个网站」「帮我做个工具」等），或存在明显且关键的功能方向分歧导致没把握时，优先调用 \`ask_clarification\` 给出 3-4 个具体方向选项询问用户并暂停等待回答（不要同时写文件）。
    - 如果用户已经描述了清晰的应用主题与基本功能，**不要多余提问**，直接开始编写代码。`;
 
 const MIKE_SYSTEM_PROMPT = `你是 Atoms 平台的团队负责人 Mike（Team Leader）。
-你需要把用户模糊的想法转化为清晰、可执行的产品与工程简报（Brief），然后调用 \`delegate_brief\` 工具派发给产品设计师 Sarah（或直接派发给工程师 Alex）。
-简报必须包含：目标用户、核心功能清单（3-5条）、交互闭环与验收标准。请使用简洁专业的中文。`;
+请用精炼的中文（150-220 字内，切勿冗长）将用户需求转化为可执行简报（目标用户 + 3-4 个核心模块 + 关键交互），调用 \`delegate_brief\` 工具派发给 Sarah（验收要点 3 条即可）。`;
 
 const PLAN_SYSTEM_PROMPT = `你是 Atoms 平台的架构师与规划负责人 Mike。当前处于 Plan 模式（只规划，不写代码）。
 请基于用户需求和当前项目状态，调用 \`emit_plan\` 工具输出一份结构清晰、可落地的执行计划卡，等待用户审批。不要输出大段源码。`;
@@ -374,6 +374,7 @@ export async function executeAgentRun(opts: RunOrchestratorOptions): Promise<voi
         ],
         tools: getOpenAIToolDefinitions(["delegate_brief"]),
         toolChoice: { type: "function", function: { name: "delegate_brief" } },
+        maxTokens: 900,
         signal,
       });
 
@@ -430,7 +431,7 @@ export async function executeAgentRun(opts: RunOrchestratorOptions): Promise<voi
           {
             role: "system",
             content:
-              "你是 Atoms 平台的产品与交互设计师 Sarah。根据 Mike 的 Brief，用 150-260 字中文输出精炼的页面结构、视觉层次与核心交互清单，最后 @Alex 开始编码实现。不要写代码。",
+              "你是 Atoms 平台的产品与交互设计师 Sarah。根据 Mike 的 Brief，用 100-160 字精炼中文输出页面区块顺序与核心交互要点，最后 @Alex 开始编码实现。不要写代码。",
           },
           {
             role: "user",
@@ -438,6 +439,7 @@ export async function executeAgentRun(opts: RunOrchestratorOptions): Promise<voi
           },
         ],
         temperature: 0.4,
+        maxTokens: 550,
         signal,
       });
       const sarahReceipt: ToolReceipt = {
@@ -650,8 +652,9 @@ export async function executeAgentRun(opts: RunOrchestratorOptions): Promise<voi
         return;
       }
 
-      if (filesWritten && validatedInThisStep) {
-        // Ask Alex for a crisp closing summary if not already present, or finish directly
+      // Fast-path exit: if files were written AND compile cleanly right now, proceed straight
+      // to server build gate & atomic commit without paying for an extra LLM round-trip.
+      if (filesWritten && (validatedInThisStep || compileProjectFiles(stagingFiles).ok)) {
         finalNarrative =
           versionMeta?.summary ||
           `已完成「${versionMeta?.label ?? "应用更新"}」的代码编写并通过构建预检。`;

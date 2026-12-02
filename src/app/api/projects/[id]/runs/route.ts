@@ -5,7 +5,7 @@ import { getStorage } from "@/lib/db";
 import { extractClientIp, runRateLimiter } from "@/lib/security/rate-limit";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 60;
+export const maxDuration = 300;
 
 export async function POST(
   request: Request,

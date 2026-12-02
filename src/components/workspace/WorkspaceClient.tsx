@@ -178,6 +178,7 @@ export function WorkspaceClient({ initialDetail }: WorkspaceClientProps) {
         const reader = res.body.getReader();
         const decoder = new TextDecoder();
         let buffer = "";
+        let receivedTerminalEvent = false;
 
         while (true) {
           const { done, value } = await reader.read();
@@ -206,13 +207,20 @@ export function WorkspaceClient({ initialDetail }: WorkspaceClientProps) {
               } else if (ev.type === "agent_message") {
                 setMessages((prev) => [...prev, ev.message]);
                 setLiveReceipts([]);
+              } else if (ev.type === "run_completed") {
+                receivedTerminalEvent = true;
               } else if (ev.type === "run_error") {
+                receivedTerminalEvent = true;
                 showToast(ev.message);
               }
             } catch {
               // Ignore malformed SSE chunk
             }
           }
+        }
+
+        if (!receivedTerminalEvent && !controller.signal.aborted) {
+          showToast("连接在完成前意外中断（可能因服务端超时），请重试或切换 Alex 单体模式直接构建");
         }
 
         if (opts.visualEdits?.length) {
