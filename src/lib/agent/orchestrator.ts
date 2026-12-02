@@ -16,7 +16,7 @@ import {
 import { isTerminalRunStatus, transitionRunStatus } from "./state-machine";
 import { executeRegisteredTool, getOpenAIToolDefinitions } from "./tools";
 import type { ProjectDetail, StorageAdapter } from "@/lib/db/types";
-import { compileProjectFiles, getThemePreset } from "@/lib/sandbox/compiler";
+import { compileProjectFiles, findEntryFile, getThemePreset } from "@/lib/sandbox/compiler";
 
 export type AgentStreamEvent =
   | { type: "run_started"; runId: string; status: RunStatus }
@@ -220,8 +220,9 @@ const ALEX_SYSTEM_PROMPT = `你是 Atoms 平台的首席全栈工程师 Alex。�
 5. 修改已有项目时，请保留用户未要求删除的既有功能，按需增量修改并写回完整文件内容。
 6. 写入策略（关键，兼顾速度与防截断）：
    - 当前项目文件清单与源码已在用户消息中完整给出，**切勿先调用 \`list_files\` 浪费轮次**，直接开始写入代码。
-   - **新建应用强烈推荐通过单次 \`write_file\` 写入完整、高内聚、紧凑美观的 \`App.tsx\`（约 180–300 行，把子组件放在同文件内即可）**，只需 1 次工具调用即可完成交付，响应最快且零模块遗漏。
-   - 若确实需要拆分多个文件，请分次调用 \`write_file\` 逐文件写入；写完后服务端会自动执行构建预检，无需多余回合。
+   - **严禁输出超长单文件（每个文件严格控制在 240 行 / 10000 字符以内，避免 JSON 参数截断）**。
+   - 新建应用推荐 1–2 个精炼文件完成（例如先写 \`data.ts\` 放静态文案/数据，最后写 \`App.tsx\` 集成主界面与全部交互；简单应用直接 1 个 \`App.tsx\`）。
+   - **必须最后写入入口文件 \`App.tsx\`**；只要尚未写入 \`App.tsx\`，构建预检不会结束，写入 \`App.tsx\` 后服务端会自动完成构建预检与发布。
 7. 主动澄清机制（\`ask_clarification\`）：
    - 仅当用户的输入极其模糊、缺少最基本的应用方向（例如只输入数字、单词、如「11」「做个网站」「帮我做个工具」等），或存在明显且关键的功能方向分歧导致没把握时，优先调用 \`ask_clarification\` 给出 3-4 个具体方向选项询问用户并暂停等待回答（不要同时写文件）。
    - 如果用户已经描述了清晰的应用主题与基本功能，**不要多余提问**，直接开始编写代码。`;
@@ -652,9 +653,10 @@ export async function executeAgentRun(opts: RunOrchestratorOptions): Promise<voi
         return;
       }
 
-      // Fast-path exit: if files were written AND compile cleanly right now, proceed straight
-      // to server build gate & atomic commit without paying for an extra LLM round-trip.
-      if (filesWritten && (validatedInThisStep || compileProjectFiles(stagingFiles).ok)) {
+      // Fast-path exit: ONLY exit early once a genuine root entry file (e.g. App.tsx) exists
+      // AND compiles cleanly with zero errors (never stop midway after writing only data/subcomponents).
+      const hasRootEntry = Boolean(findEntryFile(stagingFiles));
+      if (filesWritten && hasRootEntry && (validatedInThisStep || compileProjectFiles(stagingFiles).ok)) {
         finalNarrative =
           versionMeta?.summary ||
           `已完成「${versionMeta?.label ?? "应用更新"}」的代码编写并通过构建预检。`;

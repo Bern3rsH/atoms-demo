@@ -168,8 +168,7 @@ export function findEntryFile(files: ProjectFileMap): string | null {
       return candidate;
     }
   }
-  const firstCode = normalizedKeys.find((k) => k.endsWith(".tsx") || k.endsWith(".jsx"));
-  return firstCode ?? null;
+  return null;
 }
 
 const REQUIRE_REGEX = /\brequire\(\s*["']([^"']+)["']\s*\)/g;

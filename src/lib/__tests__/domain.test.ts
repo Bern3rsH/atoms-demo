@@ -134,6 +134,13 @@ describe("3. Tool Registry & Multi-File Sandbox Compiler", () => {
       "App.tsx": `export default function App() { return <div><span></div>; }`,
     });
     expect(badSyntax.ok).toBe(false);
+
+    const missingRootEntry = compileProjectFiles({
+      "data.ts": `export const items = [1, 2, 3];`,
+      "components/Header.tsx": `import React from "react"; export default function Header() { return <header>Nav</header>; }`,
+    });
+    expect(missingRootEntry.ok).toBe(false);
+    expect(missingRootEntry.entryFile).toBeNull();
   });
 
   it("all built-in Discover templates compile cleanly with zero errors", () => {
