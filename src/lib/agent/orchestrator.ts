@@ -571,6 +571,7 @@ export async function executeAgentRun(opts: RunOrchestratorOptions): Promise<voi
       });
 
       let validatedInThisStep = false;
+      let wroteRootEntryInThisStep = false;
 
       for (const tc of toolCalls) {
         if (signal?.aborted) throw new Error("RUN_ABORTED");
@@ -615,6 +616,13 @@ export async function executeAgentRun(opts: RunOrchestratorOptions): Promise<voi
         if ((tc.function.name === "write_files" || tc.function.name === "write_file") && out.ok) {
           filesWritten = true;
           versionMeta = out.versionMeta ?? versionMeta;
+          const entry = findEntryFile(stagingFiles);
+          const writtenPaths = Array.isArray(out.resultForModel.writtenPaths)
+            ? (out.resultForModel.writtenPaths as string[])
+            : [];
+          if (entry && writtenPaths.includes(entry)) {
+            wroteRootEntryInThisStep = true;
+          }
         }
         if (tc.function.name === "validate_build") {
           validatedInThisStep = out.ok;
@@ -653,10 +661,14 @@ export async function executeAgentRun(opts: RunOrchestratorOptions): Promise<voi
         return;
       }
 
-      // Fast-path exit: ONLY exit early once a genuine root entry file (e.g. App.tsx) exists
-      // AND compiles cleanly with zero errors (never stop midway after writing only data/subcomponents).
+      // Fast-path exit: exit early only when Alex explicitly validated the build, OR when
+      // Alex wrote the root entry file (App.tsx) in this step on a normal build and everything compiles.
+      // Never break early during Resolve or right after writing an auxiliary helper file like storage.ts.
       const hasRootEntry = Boolean(findEntryFile(stagingFiles));
-      if (filesWritten && hasRootEntry && (validatedInThisStep || compileProjectFiles(stagingFiles).ok)) {
+      const canFastExit =
+        validatedInThisStep ||
+        (wroteRootEntryInThisStep && !request.resolveError && compileProjectFiles(stagingFiles).ok);
+      if (filesWritten && hasRootEntry && canFastExit) {
         finalNarrative =
           versionMeta?.summary ||
           `已完成「${versionMeta?.label ?? "应用更新"}」的代码编写并通过构建预检。`;

@@ -333,6 +333,39 @@ export function buildPreviewHtml(
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <script>
+    (function() {
+      function createMemoryStorage() {
+        var store = Object.create(null);
+        return {
+          get length() { return Object.keys(store).length; },
+          key: function(i) { var keys = Object.keys(store); return i >= 0 && i < keys.length ? keys[i] : null; },
+          getItem: function(k) { var key = String(k); return Object.prototype.hasOwnProperty.call(store, key) ? store[key] : null; },
+          setItem: function(k, v) { store[String(k)] = String(v); },
+          removeItem: function(k) { delete store[String(k)]; },
+          clear: function() { store = Object.create(null); }
+        };
+      }
+      var fallbacks = { localStorage: createMemoryStorage(), sessionStorage: createMemoryStorage() };
+      ["localStorage", "sessionStorage"].forEach(function(prop) {
+        try {
+          var s = window[prop];
+          s.setItem("__atoms_probe__", "1");
+          s.removeItem("__atoms_probe__");
+          fallbacks[prop] = s;
+        } catch (_) {
+          try {
+            Object.defineProperty(window, prop, {
+              configurable: true,
+              enumerable: true,
+              value: fallbacks[prop]
+            });
+          } catch (__) {}
+        }
+      });
+      window.__ATOMS_SAFE_STORAGE__ = fallbacks;
+    })();
+  </script>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="${vendorUrl}"></script>
   <style>
@@ -450,8 +483,9 @@ export function buildPreviewHtml(
           return loadModule(resolved);
         }
 
-        var fn = new Function("require", "module", "exports", "React", code);
-        fn(localRequire, mod, mod.exports, React);
+        var safeStorage = window.__ATOMS_SAFE_STORAGE__ || {};
+        var fn = new Function("require", "module", "exports", "React", "localStorage", "sessionStorage", code);
+        fn(localRequire, mod, mod.exports, React, safeStorage.localStorage, safeStorage.sessionStorage);
         return mod.exports;
       }
 

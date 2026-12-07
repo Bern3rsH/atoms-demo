@@ -153,6 +153,7 @@ describe("3. Tool Registry & Multi-File Sandbox Compiler", () => {
       const { html } = buildPreviewHtml(tpl.files, { origin: "http://localhost:3000" });
       expect(html).toContain("/vendor/sandbox-libs.js");
       expect(html).toContain("atoms:element-selected");
+      expect(html).toContain("__ATOMS_SAFE_STORAGE__");
     }
   });
 
