@@ -37,6 +37,8 @@ interface DashboardClientProps {
   llmConfigured: boolean;
 }
 
+const IME_COMPOSING_KEY_CODE = 229;
+
 const SHORTCUT_PILLS = [
   {
     label: "记账仪表盘",
@@ -352,7 +354,12 @@ export function DashboardClient({
                   value={prompt}
                   onChange={(e) => setPrompt(e.target.value)}
                   onKeyDown={(e) => {
-                    if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                    if (
+                      e.key === "Enter" &&
+                      !e.shiftKey &&
+                      !e.nativeEvent.isComposing &&
+                      e.keyCode !== IME_COMPOSING_KEY_CODE
+                    ) {
                       e.preventDefault();
                       handleStartProject();
                     }

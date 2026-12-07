@@ -27,6 +27,8 @@ import type {
 } from "@/lib/agent/schemas";
 import { AgentAvatar } from "@/components/shared/AtomsLogo";
 
+const IME_COMPOSING_KEY_CODE = 229;
+
 interface ChatPanelProps {
   messages: MessageEntity[];
   activeVersionId: string | null;
@@ -168,6 +170,17 @@ function ClarificationQuestionCard({
                 onChange={(e) => {
                   setUseCustom(true);
                   setCustomText(e.target.value);
+                }}
+                onKeyDown={(e) => {
+                  if (
+                    e.key === "Enter" &&
+                    !e.shiftKey &&
+                    !e.nativeEvent.isComposing &&
+                    e.keyCode !== IME_COMPOSING_KEY_CODE
+                  ) {
+                    e.preventDefault();
+                    handleConfirm();
+                  }
                 }}
                 placeholder="其他（自定义补充需求方向）"
                 className="flex-1 rounded-lg bg-atoms-bg border border-atoms-border px-2.5 py-1.5 text-xs text-white placeholder:text-atoms-subtle focus:outline-none focus:border-atoms-accent"
@@ -508,7 +521,12 @@ export function ChatPanel({
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
-              if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+              if (
+                e.key === "Enter" &&
+                !e.shiftKey &&
+                !e.nativeEvent.isComposing &&
+                e.keyCode !== IME_COMPOSING_KEY_CODE
+              ) {
                 e.preventDefault();
                 handleSubmit();
               }
@@ -517,10 +535,10 @@ export function ChatPanel({
             disabled={isRunning}
             placeholder={
               pinnedEdits.length > 0
-                ? "可补充说明，或直接点发送将已固定的 Visual Edit 草稿写回源码..."
+                ? "可补充说明，或直接按 Enter 将已固定的 Visual Edit 草稿写回源码..."
                 : agentMode === "team"
-                  ? "向团队（Mike · Sarah · Alex）发送需求或迭代指令..."
-                  : "让 Alex 将你的想法变为现实（⌘/Ctrl + Enter 发送）..."
+                  ? "向团队（Mike · Sarah · Alex）发送需求或迭代指令（Enter 发送，Shift + Enter 换行）..."
+                  : "让 Alex 将你的想法变为现实（Enter 发送，Shift + Enter 换行）..."
             }
             className="w-full bg-transparent px-3.5 pt-3 pb-1 text-xs text-white placeholder:text-atoms-subtle focus:outline-none resize-none disabled:opacity-60"
           />
